@@ -1,0 +1,1 @@
+Using Jetstream v2 to send the Bluesky events. Seq is the bookmark number where if program crashes thats where to resume from. The parser has to handle events that have no record.
