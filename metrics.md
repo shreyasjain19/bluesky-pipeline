@@ -1,0 +1,1 @@
+2026-12-28: The live ingest averaged around 515 events/sec (range 478 to 604), 29,000 events over about 1 minute. One laptop, Kafka in Docker, all event types. First batch left out.

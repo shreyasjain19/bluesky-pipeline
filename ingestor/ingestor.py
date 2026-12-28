@@ -1,8 +1,10 @@
 import asyncio
-import json
 import os
+import time
+
 import websockets
 from aiokafka import AIOKafkaProducer
+from events import parse_event
 
 URL = ("wss://jetstream.us-east.bsky.network"
        "/xrpc/network.bsky.jetstream.subscribeEvents")
@@ -27,6 +29,7 @@ async def main():
     pending = []
     count = 0
     delay = 1
+    last_time = time.monotonic()
 
     async def checkpoint():
         await asyncio.gather(*pending)  # wait until Kafka confirms
@@ -42,15 +45,17 @@ async def main():
                     print(f"Connected, resuming from {last_seq}")
                     async for msg in ws:
                         delay = 1
-                        payload = json.loads(msg).get("payload", {})
-                        did = payload.get("did", "")
-                        pending.append(await producer.send(
-                            "raw_events", key=did.encode(), value=msg.encode()))
-                        last_seq = payload.get("seq", last_seq)
+                        did, seq = parse_event(msg)
+                        pending.append(await producer.send("raw_events", key=did.encode(), value=msg.encode()))
+                        if seq is not None:
+                            last_seq = seq
                         count += 1
                         if count % 1000 == 0:
                             await checkpoint()
-                            print(f"Sent {count} events")
+                            now = time.monotonic()
+                            rate = 1000 / (now - last_time)
+                            last_time = now
+                            print(f"Sent {count} events ({rate:.0f} per second)")
             except (OSError, websockets.WebSocketException) as e:
                 print(f"Connection problem: {e}")
 
