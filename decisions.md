@@ -1,1 +1,2 @@
 Using Jetstream v2 to send the Bluesky events. Seq is the bookmark number where if program crashes thats where to resume from. The parser has to handle events that have no record.
+If the connection drops, the ingestor retries and waits longer after each failure, up to 60 seconds. Events sent while it's disconnected are still lost until I add resume.

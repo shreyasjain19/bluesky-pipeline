@@ -10,15 +10,26 @@ async def main():
     producer = AIOKafkaProducer(bootstrap_servers="localhost:9092", linger_ms=100)
     await producer.start()
     count = 0
+    delay = 1
     try:
-        async with websockets.connect(URL) as ws:
-            async for msg in ws:
-                event = json.loads(msg)
-                did = event.get("payload", {}).get("did", "")
-                await producer.send("raw_events", key=did.encode(), value=msg.encode())
-                count += 1
-                if count % 1000 == 0:
-                    print(f"Sent {count} events")
+        while True:
+            try:
+                async with websockets.connect(URL) as ws:
+                    print("Connected")
+                    async for msg in ws:
+                        delay = 1
+                        event = json.loads(msg)
+                        did = event.get("payload", {}).get("did", "")
+                        await producer.send("raw_events", key=did.encode(), value=msg.encode())
+                        count += 1
+                        if count % 1000 == 0:
+                            print(f"Sent {count} events")
+            except (OSError, websockets.WebSocketException) as e:
+                print(f"Connection problem: {e}")
+
+            print(f"Retrying in {delay} seconds")
+            await asyncio.sleep(delay)
+            delay = min(delay * 2, 60)
     finally:
         await producer.stop()
 
