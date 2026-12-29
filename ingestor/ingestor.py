@@ -6,9 +6,13 @@ import websockets
 from aiokafka import AIOKafkaProducer
 from events import parse_event
 
-URL = ("wss://jetstream.us-east.bsky.network"
-       "/xrpc/network.bsky.jetstream.subscribeEvents")
-CURSOR_FILE = "data/cursor.txt"
+URL = os.getenv(
+    "JETSTREAM_URL",
+    "wss://jetstream.us-east.bsky.network/xrpc/network.bsky.jetstream.subscribeEvents",
+)
+KAFKA_SERVERS = os.getenv("KAFKA_SERVERS", "localhost:9092")
+TOPIC = os.getenv("KAFKA_TOPIC", "raw_events")
+CURSOR_FILE = os.getenv("CURSOR_FILE", "data/cursor.txt")
 
 def load_cursor():
     try:
@@ -23,7 +27,7 @@ def save_cursor(seq):
     os.replace(CURSOR_FILE + ".tmp", CURSOR_FILE)
 
 async def main():
-    producer = AIOKafkaProducer(bootstrap_servers="localhost:9092", linger_ms=100)
+    producer = AIOKafkaProducer(bootstrap_servers=KAFKA_SERVERS, linger_ms=100)
     await producer.start()
     last_seq = load_cursor()
     pending = []
@@ -46,7 +50,7 @@ async def main():
                     async for msg in ws:
                         delay = 1
                         did, seq = parse_event(msg)
-                        pending.append(await producer.send("raw_events", key=did.encode(), value=msg.encode()))
+                        pending.append(await producer.send(TOPIC, key=did.encode(), value=msg.encode()))
                         if seq is not None:
                             last_seq = seq
                         count += 1
