@@ -4,3 +4,4 @@ Using Seaweed instead of MiniIO as they stopped publishing free docker images.
 Spark keeps a checkpoint of what it has read, so after a restart it continues from there without losing or double saving rows.
 The stream includes events from other apps and not just Bluesky. Silver keeps them all, and the gold tables will filter by collection.
 Events that can't be read or are missing key fields go to a dead letter topic with a reason, so nothing will dissapear silently.
+Silver removes repeats using seq with a 10 minute watermark. This keeps memory use low, but very late events or repeats could slip past it.

@@ -1,4 +1,5 @@
 import os
+
 from pyspark.sql import SparkSession
 from pyspark.sql import functions as F
 
@@ -9,6 +10,7 @@ spark = (
     .config("spark.hadoop.fs.s3a.secret.key", os.environ["AWS_SECRET_ACCESS_KEY"])
     .config("spark.hadoop.fs.s3a.path.style.access", "true")
     .config("spark.hadoop.fs.s3a.connection.ssl.enabled", "false")
+    .config("spark.sql.shuffle.partitions", "4")
     .getOrCreate()
 )
 spark.sparkContext.setLogLevel("WARN")
@@ -47,10 +49,18 @@ reason = (
 )
 checked = parsed.withColumn("reason", reason)
 
-events = checked.where(F.col("reason").isNull()).select(
-    "kind", "operation", "collection", "did", "seq",
-    F.to_timestamp("time").alias("event_time"),
+events = (
+    checked.where(F.col("reason").isNull())
+    .select(
+        "kind", "operation", "collection", "did", "rkey", "seq", "record",
+        F.to_timestamp("time").alias("event_time"),
+    )
+    .withWatermark("event_time", "10 minutes")
+    .dropDuplicatesWithinWatermark(["seq"])
+    .withColumn("date", F.to_date("event_time"))
+    .withColumn("hour", F.hour("event_time"))
 )
+
 bad = checked.where(F.col("reason").isNotNull()).select(
     F.to_json(F.struct("reason", "raw")).alias("value")
 )
@@ -64,11 +74,16 @@ bad = checked.where(F.col("reason").isNotNull()).select(
     .start()
 )
 
-(
-    events.writeStream.format("console")
-    .option("numRows", 5)
-    .trigger(processingTime="10 seconds")
+events_query = (
+    events.writeStream.format("parquet")
+    .option("path", "s3a://lakehouse/silver/events")
+    .option("checkpointLocation", "s3a://lakehouse/checkpoints/silver_events")
+    .partitionBy("date", "hour")
+    .trigger(processingTime="30 seconds")
     .start()
 )
 
-spark.streams.awaitAnyTermination()
+while not spark.streams.awaitAnyTermination(30):
+    p = events_query.lastProgress
+    if p:
+        print(f"batch {p['batchId']}: {p['numInputRows']} rows", flush=True)
