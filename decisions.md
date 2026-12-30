@@ -2,3 +2,5 @@ Using Jetstream v2 to send the Bluesky events. Seq is the bookmark number where 
 If the connection drops, the ingestor retries and waits longer after each failure, up to 60 seconds. Events sent while it's disconnected are still lost until I add resume.
 Using Seaweed instead of MiniIO as they stopped publishing free docker images.
 Spark keeps a checkpoint of what it has read, so after a restart it continues from there without losing or double saving rows.
+The stream includes events from other apps and not just Bluesky. Silver keeps them all, and the gold tables will filter by collection.
+Events that can't be read or are missing key fields go to a dead letter topic with a reason, so nothing will dissapear silently.
