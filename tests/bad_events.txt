@@ -1,0 +1,3 @@
+{"payload":{"did":"did:plc:test"}}
+{"payload":{"did":"did:plc:test","seq":1}}
+{"payload":{"$type":"x#commit","did":"did:plc:test","seq":2}}
