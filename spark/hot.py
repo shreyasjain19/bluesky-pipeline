@@ -38,11 +38,15 @@ ON CONFLICT (minute, hashtag)
 DO UPDATE SET uses = EXCLUDED.uses, accounts = EXCLUDED.accounts
 """
 
+REPLAY = os.getenv("REPLAY")  # a name for a replay run, empty for live
+if REPLAY:  # old events would give a meaningless lag, so keep the saved one
+    METRICS_SQL = METRICS_SQL.replace(", avg_lag_seconds = EXCLUDED.avg_lag_seconds", "")
+
 events = (
     spark.readStream.format("kafka")
     .option("kafka.bootstrap.servers", "kafka:19092")
     .option("subscribe", "raw_events")
-    .option("startingOffsets", "latest")
+    .option("startingOffsets", "earliest" if REPLAY else "latest")
     .load()
     .select(F.from_json(F.col("value").cast("string"), SCHEMA).alias("e"))
     .select("e.payload.*")
@@ -87,15 +91,23 @@ def start(frame, sql, columns, checkpoint):
         conn.close()
         print(f"{checkpoint} batch {batch_id}: saved {len(rows)} rows", flush=True)
 
-    return (
+    folder = f"replay/{REPLAY}/{checkpoint}" if REPLAY else checkpoint
+    writer = (
         frame.writeStream.outputMode("update")
         .foreachBatch(save)
-        .option("checkpointLocation", f"s3a://lakehouse/checkpoints/{checkpoint}")
-        .trigger(processingTime="10 seconds")
-        .start()
+        .option("checkpointLocation", f"s3a://lakehouse/checkpoints/{folder}")
     )
+    if REPLAY:
+        return writer.trigger(availableNow=True).start()
+    return writer.trigger(processingTime="10 seconds").start()
 
 
-start(counts, METRICS_SQL, ["name", "events", "lag"], "hot_metrics")
-start(hashtags, HASHTAG_SQL, ["hashtag", "uses", "accounts"], "hot_hashtags")
-spark.streams.awaitAnyTermination()
+queries = [
+    start(counts, METRICS_SQL, ["name", "events", "lag"], "hot_metrics"),
+    start(hashtags, HASHTAG_SQL, ["hashtag", "uses", "accounts"], "hot_hashtags"),
+]
+if REPLAY:
+    for query in queries:
+        query.awaitTermination()
+else:
+    spark.streams.awaitAnyTermination()

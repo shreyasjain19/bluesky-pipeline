@@ -7,3 +7,5 @@ Events that can't be read or are missing key fields go to a dead letter topic wi
 Silver removes repeats using seq with a 10 minute watermark. This keeps memory use low, but very late events or repeats could slip past it.
 The posts table is built from the silver events table, so it starts from data with repeats already removed. Hashtags are lowercased so the same tag isn't counted twice.
 The live counts don't remove any repeats, so they're close estimates. The silver tables are the exact version. Trending tags should count unique accounts, so one account can't dominate.
+## Idempotent upserts for the hot path
+Spark can rerun a batch after a failure, so the Postgres writes use ON CONFLICT DO UPDATE and overwrite each window's total instead of adding to it. I tested this by replaying all of Kafka twice and the totals matched. The limit is that the hot path doesn't dedupe by seq, so if the same event is in Kafka twice it gets counted twice. Silver is the deduplicated source of truth.
