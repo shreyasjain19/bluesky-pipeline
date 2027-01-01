@@ -67,7 +67,34 @@ services:
       --packages org.apache.hadoop:hadoop-aws:3.3.4
       /opt/app/posts.py
 
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: pipeline
+      POSTGRES_PASSWORD: localpassword
+      POSTGRES_DB: metrics
+    ports:
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./postgres/init.sql:/docker-entrypoint-initdb.d/init.sql
+
+  hot:
+    extends: spark
+    build: ./spark
+    image: bluesky-spark-hot
+    depends_on:
+      - postgres
+    environment:
+      POSTGRES_DSN: postgresql://pipeline:localpassword@postgres:5432/metrics
+    command: >
+      /opt/spark/bin/spark-submit
+      --conf spark.jars.ivy=/tmp/.ivy2
+      --packages org.apache.spark:spark-sql-kafka-0-10_2.12:3.5.6,org.apache.hadoop:hadoop-aws:3.3.4
+      /opt/app/hot.py
+
 volumes:
   kafka-data:
   seaweed-data:
   spark-ivy:
+  postgres-data:

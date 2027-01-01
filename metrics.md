@@ -2,3 +2,4 @@
 2026-12-29: restarted Spark during live ingest. 613,994 rows in bronze, 0 duplicates and 0 missing offsets between Kafka and storage.
 2026-12-30: silver dedupe. 613,994 bronze rows, 613,984 unique events in silver, 10 repeats removed (about 0.002%), 0 lost.
 2026-12-30: 57,772 posts in the silver posts table, out of 613,984 events (about 9%).
+2027-01-01: found one account sending 62,922 posts in one minute. Confirmed they were creates, not duplicates.
