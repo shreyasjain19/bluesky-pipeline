@@ -10,5 +10,6 @@ CREATE TABLE hashtags_per_minute (
     minute  TIMESTAMPTZ NOT NULL,
     hashtag TEXT        NOT NULL,
     uses    BIGINT      NOT NULL,
+    accounts BIGINT    NOT NULL DEFAULT 0,
     PRIMARY KEY (minute, hashtag)
 );

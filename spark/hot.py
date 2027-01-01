@@ -18,13 +18,24 @@ spark = (
 )
 spark.sparkContext.setLogLevel("WARN")
 
-SCHEMA = "payload STRUCT<`$type`: STRING, time: STRING, collection: STRING>"
+SCHEMA = """
+payload STRUCT<`$type`: STRING, time: STRING, collection: STRING,
+    operation: STRING, did: STRING, record: STRING>
+"""
+RECORD = "facets ARRAY<STRUCT<features: ARRAY<STRUCT<`$type`: STRING, tag: STRING>>>>"
 
-UPSERT = """
+METRICS_SQL = """
 INSERT INTO metrics_per_minute (minute, collection, events, avg_lag_seconds)
 VALUES %s
 ON CONFLICT (minute, collection)
 DO UPDATE SET events = EXCLUDED.events, avg_lag_seconds = EXCLUDED.avg_lag_seconds
+"""
+
+HASHTAG_SQL = """
+INSERT INTO hashtags_per_minute (minute, hashtag, uses, accounts)
+VALUES %s
+ON CONFLICT (minute, hashtag)
+DO UPDATE SET uses = EXCLUDED.uses, accounts = EXCLUDED.accounts
 """
 
 events = (
@@ -34,39 +45,57 @@ events = (
     .option("startingOffsets", "latest")
     .load()
     .select(F.from_json(F.col("value").cast("string"), SCHEMA).alias("e"))
-    .select(
-        F.to_timestamp("e.payload.time").alias("event_time"),
-        F.coalesce(
-            "e.payload.collection", F.split(F.col("e.payload.`$type`"), "#")[1]
-        ).alias("collection"),
-    )
-    .where(F.col("event_time").isNotNull() & F.col("collection").isNotNull())
-    .withColumn("lag", F.current_timestamp().cast("double") - F.col("event_time").cast("double"))
+    .select("e.payload.*")
+    .withColumn("event_time", F.to_timestamp("time"))
+    .withColumn("kind", F.split(F.col("`$type`"), "#")[1])
+    .where(F.col("event_time").isNotNull())
 )
 
 counts = (
-    events.withWatermark("event_time", "10 minutes")
-    .groupBy(F.window("event_time", "1 minute"), "collection")
+    events.withColumn("name", F.coalesce("collection", "kind"))
+    .where(F.col("name").isNotNull())
+    .withColumn("lag", F.current_timestamp().cast("double") - F.col("event_time").cast("double"))
+    .withWatermark("event_time", "10 minutes")
+    .groupBy(F.window("event_time", "1 minute"), "name")
     .agg(F.count("*").alias("events"), F.avg("lag").alias("lag"))
 )
 
-
-def save(batch, batch_id):
-    rows = [(r["window"]["start"], r["collection"], r["events"], r["lag"]) for r in batch.collect()]
-    if not rows:
-        return
-    conn = psycopg2.connect(os.environ["POSTGRES_DSN"])
-    with conn, conn.cursor() as cur:
-        execute_values(cur, UPSERT, rows)
-    conn.close()
-    print(f"batch {batch_id}: saved {len(rows)} rows", flush=True)
-
-
-(
-    counts.writeStream.outputMode("update")
-    .foreachBatch(save)
-    .option("checkpointLocation", "s3a://lakehouse/checkpoints/hot_metrics")
-    .trigger(processingTime="10 seconds")
-    .start()
-    .awaitTermination()
+tags = F.filter(
+    F.flatten("r.facets.features"),
+    lambda f: f.getField("$type") == "app.bsky.richtext.facet#tag",
 )
+
+hashtags = (
+    events.where((F.col("collection") == "app.bsky.feed.post") & (F.col("operation") == "create"))
+    .withColumn("r", F.from_json("record", RECORD))
+    .withColumn("hashtag", F.explode(F.array_distinct(F.transform(tags, lambda f: F.lower(f["tag"])))))
+    .where(F.col("hashtag").isNotNull())
+    .withWatermark("event_time", "10 minutes")
+    .groupBy(F.window("event_time", "1 minute"), "hashtag")
+    .agg(F.count("*").alias("uses"), F.approx_count_distinct("did").alias("accounts"))
+)
+
+
+def start(frame, sql, columns, checkpoint):
+    def save(batch, batch_id):
+        rows = [(r["window"]["start"], *(r[c] for c in columns)) for r in batch.collect()]
+        if not rows:
+            return
+        conn = psycopg2.connect(os.environ["POSTGRES_DSN"])
+        with conn, conn.cursor() as cur:
+            execute_values(cur, sql, rows)
+        conn.close()
+        print(f"{checkpoint} batch {batch_id}: saved {len(rows)} rows", flush=True)
+
+    return (
+        frame.writeStream.outputMode("update")
+        .foreachBatch(save)
+        .option("checkpointLocation", f"s3a://lakehouse/checkpoints/{checkpoint}")
+        .trigger(processingTime="10 seconds")
+        .start()
+    )
+
+
+start(counts, METRICS_SQL, ["name", "events", "lag"], "hot_metrics")
+start(hashtags, HASHTAG_SQL, ["hashtag", "uses", "accounts"], "hot_hashtags")
+spark.streams.awaitAnyTermination()
