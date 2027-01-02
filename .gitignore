@@ -2,3 +2,6 @@
 .env
 data/
 .ivy/
+.terraform/
+*.tfstate
+*.tfstate.*
